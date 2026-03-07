@@ -12,6 +12,30 @@ import { getDefaultAIModelConfigId } from "@/app/ai-config-actions";
 
 type Props = { initialList: JobDescriptionRecord[] };
 
+/**
+ * 将图片压缩到指定最大宽度，返回 data URL
+ */
+function resizeImage(dataUrl: string, maxWidth: number): Promise<string> {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      if (img.width <= maxWidth) {
+        resolve(dataUrl);
+        return;
+      }
+      const scale = maxWidth / img.width;
+      const canvas = document.createElement("canvas");
+      canvas.width = maxWidth;
+      canvas.height = Math.round(img.height * scale);
+      const ctx = canvas.getContext("2d")!;
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      resolve(canvas.toDataURL("image/jpeg", 0.85));
+    };
+    img.onerror = () => resolve(dataUrl);
+    img.src = dataUrl;
+  });
+}
+
 export function JDClient({ initialList }: Props) {
   const router = useRouter();
   const [list, setList] = useState<JobDescriptionRecord[]>(initialList);
@@ -32,37 +56,39 @@ export function JDClient({ initialList }: Props) {
       setToast({ message: "请上传图片文件（如 JPEG、PNG）", variant: "destructive" });
       return;
     }
-    const reader = new FileReader();
-    reader.onload = async () => {
-      setParsing(true);
-      const dataUrl = reader.result as string;
-      const base64 = dataUrl.includes(",") ? dataUrl.split(",")[1] : dataUrl;
-      if (!base64) {
-        setToast({ message: "图片读取失败", variant: "destructive" });
-        setParsing(false);
-        return;
-      }
-      if (!selectedConfigId) {
-        setToast({ message: "请先在「AI 模型设置」中添加 AI 模型", variant: "destructive" });
-        setParsing(false);
-        return;
-      }
+    if (!selectedConfigId) {
+      setToast({ message: "请先在「AI 模型设置」中添加 AI 模型", variant: "destructive" });
+      return;
+    }
+
+    setParsing(true);
+    try {
+      const dataUrl = await readFileAsDataUrl(file);
+      // 压缩到 1536px 宽度以内，降低传输体积和 token 消耗
+      const resized = await resizeImage(dataUrl, 1536);
+
       const result = await parseJDImage({
-        base64Image: dataUrl,
+        base64Image: resized,
         configId: selectedConfigId,
       });
-      setParsing(false);
+
       if (result.error) {
         setToast({ message: `解析失败：${result.error}`, variant: "destructive" });
         return;
       }
       if (result.jd) {
         setList((prev) => [result.jd!, ...prev]);
-        setToast({ message: "✨ JD 解析成功，已加入列表" });
+        setToast({ message: "JD 解析成功，已加入列表" });
         router.refresh();
       }
-    };
-    reader.readAsDataURL(file);
+    } catch (err) {
+      setToast({
+        message: err instanceof Error ? err.message : "JD 解析失败，请重试",
+        variant: "destructive",
+      });
+    } finally {
+      setParsing(false);
+    }
   }
 
   function onDrop(e: React.DragEvent) {
@@ -108,7 +134,7 @@ export function JDClient({ initialList }: Props) {
             onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
             onDragLeave={() => setDragOver(false)}
             onDrop={onDrop}
-            onClick={() => fileInputRef.current?.click()}
+            onClick={() => !parsing && fileInputRef.current?.click()}
             className={`flex min-h-[140px] cursor-pointer flex-col items-center justify-center gap-2 rounded-lg border-2 border-dashed transition-colors ${
               dragOver ? "border-primary bg-primary/5" : "border-muted-foreground/25 hover:border-muted-foreground/50 hover:bg-muted/50"
             } ${parsing ? "pointer-events-none opacity-80" : ""}`}
@@ -116,7 +142,7 @@ export function JDClient({ initialList }: Props) {
             {parsing ? (
               <>
                 <Loader2 className="size-10 animate-spin text-muted-foreground" />
-                <span className="text-sm text-muted-foreground">✨ AI 正在努力解析 JD...</span>
+                <span className="text-sm text-muted-foreground">AI 正在解析 JD...</span>
               </>
             ) : (
               <>
@@ -175,4 +201,13 @@ export function JDClient({ initialList }: Props) {
       )}
     </div>
   );
+}
+
+function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result as string);
+    reader.onerror = () => reject(new Error("文件读取失败"));
+    reader.readAsDataURL(file);
+  });
 }
