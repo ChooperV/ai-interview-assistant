@@ -52,7 +52,9 @@ export const AnyNull = runtime.AnyNull
 
 export const ModelName = {
   Question: 'Question',
-  Resume: 'Resume'
+  Resume: 'Resume',
+  JobDescription: 'JobDescription',
+  AIModelConfig: 'AIModelConfig'
 } as const
 
 export type ModelName = (typeof ModelName)[keyof typeof ModelName]
@@ -87,10 +89,36 @@ export type QuestionScalarFieldEnum = (typeof QuestionScalarFieldEnum)[keyof typ
 export const ResumeScalarFieldEnum = {
   id: 'id',
   content: 'content',
+  structuredData: 'structuredData',
   updatedAt: 'updatedAt'
 } as const
 
 export type ResumeScalarFieldEnum = (typeof ResumeScalarFieldEnum)[keyof typeof ResumeScalarFieldEnum]
+
+
+export const JobDescriptionScalarFieldEnum = {
+  id: 'id',
+  title: 'title',
+  company: 'company',
+  requirements: 'requirements',
+  techStack: 'techStack',
+  createdAt: 'createdAt'
+} as const
+
+export type JobDescriptionScalarFieldEnum = (typeof JobDescriptionScalarFieldEnum)[keyof typeof JobDescriptionScalarFieldEnum]
+
+
+export const AIModelConfigScalarFieldEnum = {
+  id: 'id',
+  alias: 'alias',
+  baseURL: 'baseURL',
+  apiKey: 'apiKey',
+  modelId: 'modelId',
+  isDefault: 'isDefault',
+  createdAt: 'createdAt'
+} as const
+
+export type AIModelConfigScalarFieldEnum = (typeof AIModelConfigScalarFieldEnum)[keyof typeof AIModelConfigScalarFieldEnum]
 
 
 export const SortOrder = {

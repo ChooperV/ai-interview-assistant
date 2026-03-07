@@ -385,7 +385,9 @@ type FieldRefInputType<Model, FieldType> = Model extends never ? never : FieldRe
 
 export const ModelName = {
   Question: 'Question',
-  Resume: 'Resume'
+  Resume: 'Resume',
+  JobDescription: 'JobDescription',
+  AIModelConfig: 'AIModelConfig'
 } as const
 
 export type ModelName = (typeof ModelName)[keyof typeof ModelName]
@@ -401,7 +403,7 @@ export type TypeMap<ExtArgs extends runtime.Types.Extensions.InternalArgs = runt
     omit: GlobalOmitOptions
   }
   meta: {
-    modelProps: "question" | "resume"
+    modelProps: "question" | "resume" | "jobDescription" | "aIModelConfig"
     txIsolationLevel: TransactionIsolationLevel
   }
   model: {
@@ -553,6 +555,154 @@ export type TypeMap<ExtArgs extends runtime.Types.Extensions.InternalArgs = runt
         }
       }
     }
+    JobDescription: {
+      payload: Prisma.$JobDescriptionPayload<ExtArgs>
+      fields: Prisma.JobDescriptionFieldRefs
+      operations: {
+        findUnique: {
+          args: Prisma.JobDescriptionFindUniqueArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$JobDescriptionPayload> | null
+        }
+        findUniqueOrThrow: {
+          args: Prisma.JobDescriptionFindUniqueOrThrowArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$JobDescriptionPayload>
+        }
+        findFirst: {
+          args: Prisma.JobDescriptionFindFirstArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$JobDescriptionPayload> | null
+        }
+        findFirstOrThrow: {
+          args: Prisma.JobDescriptionFindFirstOrThrowArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$JobDescriptionPayload>
+        }
+        findMany: {
+          args: Prisma.JobDescriptionFindManyArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$JobDescriptionPayload>[]
+        }
+        create: {
+          args: Prisma.JobDescriptionCreateArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$JobDescriptionPayload>
+        }
+        createMany: {
+          args: Prisma.JobDescriptionCreateManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        createManyAndReturn: {
+          args: Prisma.JobDescriptionCreateManyAndReturnArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$JobDescriptionPayload>[]
+        }
+        delete: {
+          args: Prisma.JobDescriptionDeleteArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$JobDescriptionPayload>
+        }
+        update: {
+          args: Prisma.JobDescriptionUpdateArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$JobDescriptionPayload>
+        }
+        deleteMany: {
+          args: Prisma.JobDescriptionDeleteManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        updateMany: {
+          args: Prisma.JobDescriptionUpdateManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        updateManyAndReturn: {
+          args: Prisma.JobDescriptionUpdateManyAndReturnArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$JobDescriptionPayload>[]
+        }
+        upsert: {
+          args: Prisma.JobDescriptionUpsertArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$JobDescriptionPayload>
+        }
+        aggregate: {
+          args: Prisma.JobDescriptionAggregateArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.AggregateJobDescription>
+        }
+        groupBy: {
+          args: Prisma.JobDescriptionGroupByArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.JobDescriptionGroupByOutputType>[]
+        }
+        count: {
+          args: Prisma.JobDescriptionCountArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.JobDescriptionCountAggregateOutputType> | number
+        }
+      }
+    }
+    AIModelConfig: {
+      payload: Prisma.$AIModelConfigPayload<ExtArgs>
+      fields: Prisma.AIModelConfigFieldRefs
+      operations: {
+        findUnique: {
+          args: Prisma.AIModelConfigFindUniqueArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$AIModelConfigPayload> | null
+        }
+        findUniqueOrThrow: {
+          args: Prisma.AIModelConfigFindUniqueOrThrowArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$AIModelConfigPayload>
+        }
+        findFirst: {
+          args: Prisma.AIModelConfigFindFirstArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$AIModelConfigPayload> | null
+        }
+        findFirstOrThrow: {
+          args: Prisma.AIModelConfigFindFirstOrThrowArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$AIModelConfigPayload>
+        }
+        findMany: {
+          args: Prisma.AIModelConfigFindManyArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$AIModelConfigPayload>[]
+        }
+        create: {
+          args: Prisma.AIModelConfigCreateArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$AIModelConfigPayload>
+        }
+        createMany: {
+          args: Prisma.AIModelConfigCreateManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        createManyAndReturn: {
+          args: Prisma.AIModelConfigCreateManyAndReturnArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$AIModelConfigPayload>[]
+        }
+        delete: {
+          args: Prisma.AIModelConfigDeleteArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$AIModelConfigPayload>
+        }
+        update: {
+          args: Prisma.AIModelConfigUpdateArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$AIModelConfigPayload>
+        }
+        deleteMany: {
+          args: Prisma.AIModelConfigDeleteManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        updateMany: {
+          args: Prisma.AIModelConfigUpdateManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        updateManyAndReturn: {
+          args: Prisma.AIModelConfigUpdateManyAndReturnArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$AIModelConfigPayload>[]
+        }
+        upsert: {
+          args: Prisma.AIModelConfigUpsertArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$AIModelConfigPayload>
+        }
+        aggregate: {
+          args: Prisma.AIModelConfigAggregateArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.AggregateAIModelConfig>
+        }
+        groupBy: {
+          args: Prisma.AIModelConfigGroupByArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.AIModelConfigGroupByOutputType>[]
+        }
+        count: {
+          args: Prisma.AIModelConfigCountArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.AIModelConfigCountAggregateOutputType> | number
+        }
+      }
+    }
   }
 } & {
   other: {
@@ -608,10 +758,36 @@ export type QuestionScalarFieldEnum = (typeof QuestionScalarFieldEnum)[keyof typ
 export const ResumeScalarFieldEnum = {
   id: 'id',
   content: 'content',
+  structuredData: 'structuredData',
   updatedAt: 'updatedAt'
 } as const
 
 export type ResumeScalarFieldEnum = (typeof ResumeScalarFieldEnum)[keyof typeof ResumeScalarFieldEnum]
+
+
+export const JobDescriptionScalarFieldEnum = {
+  id: 'id',
+  title: 'title',
+  company: 'company',
+  requirements: 'requirements',
+  techStack: 'techStack',
+  createdAt: 'createdAt'
+} as const
+
+export type JobDescriptionScalarFieldEnum = (typeof JobDescriptionScalarFieldEnum)[keyof typeof JobDescriptionScalarFieldEnum]
+
+
+export const AIModelConfigScalarFieldEnum = {
+  id: 'id',
+  alias: 'alias',
+  baseURL: 'baseURL',
+  apiKey: 'apiKey',
+  modelId: 'modelId',
+  isDefault: 'isDefault',
+  createdAt: 'createdAt'
+} as const
+
+export type AIModelConfigScalarFieldEnum = (typeof AIModelConfigScalarFieldEnum)[keyof typeof AIModelConfigScalarFieldEnum]
 
 
 export const SortOrder = {
@@ -767,6 +943,8 @@ export type PrismaClientOptions = ({
 export type GlobalOmitConfig = {
   question?: Prisma.QuestionOmit
   resume?: Prisma.ResumeOmit
+  jobDescription?: Prisma.JobDescriptionOmit
+  aIModelConfig?: Prisma.AIModelConfigOmit
 }
 
 /* Types for Logging */

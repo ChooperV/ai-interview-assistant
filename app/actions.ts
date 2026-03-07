@@ -1,8 +1,24 @@
 "use server";
 
+import { cache } from "react";
 import OpenAI from "openai";
 import { prisma } from "@/lib/db";
 import { revalidatePath } from "next/cache";
+import { renderPrompt } from "@/prompts";
+import { getFullAIModelConfig } from "@/app/ai-config-actions";
+
+async function createOpenAIClientFromConfigId(configId: string): Promise<{ client: OpenAI; modelId: string } | { error: string }> {
+  const config = await getFullAIModelConfig(configId);
+  if (!config) return { error: "AI 配置不存在" };
+  if (!config.apiKey?.trim()) return { error: "请先配置 API Key" };
+  return {
+    client: new OpenAI({
+      apiKey: config.apiKey.trim(),
+      baseURL: config.baseURL?.trim() || undefined,
+    }),
+    modelId: config.modelId?.trim() || "MiniMax-M2.1-lightning",
+  };
+}
 
 export type AIGeneratedQuestion = {
   title: string;
@@ -90,92 +106,126 @@ function tryParse(jsonStr: string): { questions: AIGeneratedQuestion[] } {
   }
 }
 
-export async function testMinimaxConnection(params: {
-  apiKey: string;
-  baseUrl: string;
-  modelName: string;
-}): Promise<{ success?: boolean; message?: string; error?: string }> {
-  const { apiKey, baseUrl, modelName } = params;
-  if (!apiKey?.trim()) return { error: "请先配置 API Key" };
+export type JobDescriptionRecord = {
+  id: string;
+  title: string;
+  company: string | null;
+  requirements: string;
+  techStack: string | null;
+  createdAt: Date;
+};
+
+export async function parseJDImage(params: {
+  base64Image: string;
+  configId: string;
+}): Promise<{ id?: string; jd?: JobDescriptionRecord; error?: string }> {
+  const { base64Image, configId } = params;
+  const result = await createOpenAIClientFromConfigId(configId);
+  if ("error" in result) return { error: result.error };
+  const { client, modelId } = result;
+  const dataUrl = base64Image.startsWith("data:") ? base64Image : `data:image/jpeg;base64,${base64Image}`;
 
   try {
-    const client = new OpenAI({
-      apiKey: apiKey.trim(),
-      baseURL: baseUrl?.trim() || "https://api.minimax.io/v1",
-    });
+    const { system, user } = renderPrompt("jd-parse", {});
 
     const completion = await client.chat.completions.create({
-      model: modelName?.trim() || "MiniMax-M2.1-lightning",
-      messages: [{ role: "user", content: "你好，请用一句话介绍你自己。" }],
+      model: modelId,
+      messages: [
+        { role: "system", content: system! },
+        {
+          role: "user",
+          content: [
+            { type: "text", text: user ?? "请解析这张招聘要求图片，并只返回 JSON。" },
+            { type: "image_url", image_url: { url: dataUrl } },
+          ],
+        },
+      ],
+      max_tokens: 2048,
     });
 
-    const reply = completion.choices[0]?.message?.content;
-    if (reply) {
-      return { success: true, message: reply.trim() };
+    const content = completion.choices[0]?.message?.content;
+    if (!content) return { error: "AI 未返回有效内容" };
+
+    let jsonStr = content.trim();
+    const codeBlock = jsonStr.match(/```(?:json)?\s*([\s\S]*?)```/);
+    if (codeBlock) jsonStr = codeBlock[1].trim();
+    if (!jsonStr.startsWith("{")) {
+      const m = content.match(/\{[\s\S]*\}/);
+      if (m) jsonStr = m[0];
     }
-    return { success: true, message: "连接成功（无回复内容）" };
+    jsonStr = tryFixJson(jsonStr);
+
+    const parsed = JSON.parse(jsonStr) as Record<string, unknown>;
+    const title = String(parsed.title ?? "").trim() || "未命名职位";
+    const company = parsed.company != null ? String(parsed.company).trim() || null : null;
+    const requirements = String(parsed.requirements ?? "").trim() || "（未解析出要求）";
+    const techStack = parsed.techStack != null ? String(parsed.techStack).trim() || null : null;
+
+    const jd = await prisma.jobDescription.create({
+      data: { title, company, requirements, techStack },
+    });
+
+    revalidatePath("/jd");
+    return {
+      id: jd.id,
+      jd: {
+        id: jd.id,
+        title: jd.title,
+        company: jd.company,
+        requirements: jd.requirements,
+        techStack: jd.techStack,
+        createdAt: jd.createdAt,
+      },
+    };
   } catch (err) {
-    const msg = err instanceof Error ? err.message : "连接失败";
-    return { error: msg };
+    console.error("parseJDImage error:", err);
+    return { error: err instanceof Error ? err.message : "JD 解析失败" };
   }
 }
 
+export async function getJobDescriptions(): Promise<JobDescriptionRecord[]> {
+  const list = await prisma.jobDescription.findMany({ orderBy: { createdAt: "desc" } });
+  return list.map((j) => ({
+    id: j.id,
+    title: j.title,
+    company: j.company,
+    requirements: j.requirements,
+    techStack: j.techStack,
+    createdAt: j.createdAt,
+  }));
+}
+
+export async function getJobDescriptionById(id: string): Promise<JobDescriptionRecord | null> {
+  const j = await prisma.jobDescription.findUnique({ where: { id } });
+  if (!j) return null;
+  return {
+    id: j.id,
+    title: j.title,
+    company: j.company,
+    requirements: j.requirements,
+    techStack: j.techStack,
+    createdAt: j.createdAt,
+  };
+}
+
 export async function generateQuestionsFromResume(params: {
-  apiKey: string;
-  baseUrl: string;
-  modelName: string;
+  configId: string;
   resumeContent: string;
 }): Promise<{ questions?: AIGeneratedQuestion[]; error?: string }> {
-  const { apiKey, baseUrl, modelName, resumeContent } = params;
-  if (!apiKey?.trim()) return { error: "请先配置 API Key" };
+  const { configId, resumeContent } = params;
+  const aiResult = await createOpenAIClientFromConfigId(configId);
+  if ("error" in aiResult) return { error: aiResult.error };
+  const { client, modelId } = aiResult;
   if (!resumeContent?.trim()) return { error: "请先在设置中保存简历" };
 
   try {
-    const client = new OpenAI({
-      apiKey: apiKey.trim(),
-      baseURL: baseUrl?.trim() || "https://api.minimax.io/v1",
-    });
+    const { system, user } = renderPrompt("resume-questions", { resumeContent });
 
     const completion = await client.chat.completions.create({
-      model: modelName?.trim() || "MiniMax-M2.1-lightning",
+      model: modelId,
       messages: [
-        {
-          role: "system",
-          content: `你是一个资深的面试官。根据简历生成 5-6 个原子化、具体化的面试题。
-
-【核心原则：原子化问题】
-每个问题里只包含一个方向，例如定价问题只问定价，问竞争策略就只问竞争，禁止生成复合型问题。如果一个项目涉及多个挑战（如从 0 到 1、商业化、团队管理、差异化竞争），请将它们拆分为多个独立的面试题，每个题目只聚焦一个具体点。
-
-【具体化指令】
-不要问宽泛问题，例如：「请介绍一下这个项目。」
-要问具体问题，例如：
-- 「在项目冷启动阶段，你是如何获取前 100 个种子用户的？」
-- 「面对竞品 X 的功能，你在这个项目中做了哪些具体的差异化设计？」
-- 「在 [简历中的具体指标] 指标上，你采用了哪些策略？」
-
-【按照不同类型给问题分类】
-我目前想到的是三类，个人类（例如为何转行做产品经理）、故事类（例如遇到的最有挑战的项目、做的失败的项目、做的 0-1 的项目）、战略类（例如如何定价、如何形成竞争差异）
-
-【输出格式】
-必须只返回一个 JSON 数组或对象，禁止其他文字或 markdown 代码块。
-
-每个题目对象必须包含以下字段：
-- title: 必须是 4-10 个字的短标题，提炼问题的核心考点（例如：「团队冲突解决」「竞品差异化策略」「从0到1的冷启动」）
-- content: 完整的问题描述，包含具体的场景
-- category: 分类（如：个人类、战略类、故事类
-- answer_hint: 简短的参考思路
-
-【JSON 格式示例】
-[
-  {
-    "title": "从0到1的冷启动",
-    "content": "在资源有限的情况下，你是如何获取首批 1000 个种子用户的？请结合数据说明。",
-    "category": "故事类",
-    "answer_hint": "可从渠道选择、数据指标、迭代策略等角度回答"
-  }
-]`,
-        },
-        { role: "user", content: `以下是候选人简历：\n\n${resumeContent}` },
+        { role: "system", content: system! },
+        { role: "user", content: user! },
       ],
     });
 
@@ -212,7 +262,7 @@ export type Question = {
   createdAt: Date;
 };
 
-export async function getQuestionById(id: string): Promise<Question | null> {
+export const getQuestionById = cache(async (id: string): Promise<Question | null> => {
   const q = await prisma.question.findUnique({ where: { id } });
   if (!q) return null;
   return {
@@ -221,7 +271,7 @@ export async function getQuestionById(id: string): Promise<Question | null> {
     answer: q.answer,
     source: q.source,
   };
-}
+});
 
 export async function getQuestions(): Promise<Question[]> {
   const questions = await prisma.question.findMany({
@@ -400,12 +450,12 @@ export async function generateInterviewReport(params: {
   chatHistory: Array<{ role: string; content: string }>;
   questionId: string;
   questionContent: string;
-  apiKey: string;
-  baseUrl: string;
-  model: string;
+  configId: string;
 }): Promise<{ report?: InterviewReport; error?: string }> {
-  const { chatHistory, questionId, questionContent, apiKey, baseUrl, model } = params;
-  if (!apiKey?.trim()) return { error: "请先在设置中配置 API Key" };
+  const { chatHistory, questionId, questionContent, configId } = params;
+  const aiResult = await createOpenAIClientFromConfigId(configId);
+  if ("error" in aiResult) return { error: aiResult.error };
+  const { client, modelId } = aiResult;
   if (!chatHistory?.length) return { error: "对话记录为空" };
 
   const chatText = chatHistory
@@ -413,33 +463,16 @@ export async function generateInterviewReport(params: {
     .join("\n\n");
 
   try {
-    const client = new OpenAI({
-      apiKey: apiKey.trim(),
-      baseURL: baseUrl?.trim() || "https://api.minimax.io/v1",
+    const { system, user } = renderPrompt("interview-report", {
+      questionContent,
+      chatText,
     });
 
     const completion = await client.chat.completions.create({
-      model: model?.trim() || "MiniMax-M2.1-lightning",
+      model: modelId,
       messages: [
-        {
-          role: "system",
-          content: `你是一位资深面试教练。请根据以下面试对话记录，生成复盘报告。
-必须只返回一个 JSON 对象，不要包含其他文字或 markdown 代码块。
-
-【refined_answer 字段】请强制按照以下 Markdown 结构输出（不要用纯文本段落）：
-### 1. 场景 (Situation): 简述背景。
-### 2. 任务 (Task): 面临的核心挑战是什么。
-### 3. 行动 (Action): 我具体做了什么（列出 1-2-3 点）。
-### 4. 结果 (Result): 最终的数据表现或产出。
-
-【evaluation_content 字段】内容深度点评时，重点点评候选人是否缺少了上述 STAR 环节（场景、任务、行动、结果）中的哪一个，以及覆盖程度如何。
-
-格式：{"evaluation_expression":"表达技巧点评（语气、逻辑清晰度）","evaluation_content":"内容深度点评（是否覆盖 STAR 各环节、有无亮点）","refined_answer":"基于候选人回答整理润色后的标准答案，第一人称，必须严格按上述 Markdown 结构输出"}`,
-        },
-        {
-          role: "user",
-          content: `面试题目：${questionContent}\n\n对话记录：\n${chatText}`,
-        },
+        { role: "system", content: system! },
+        { role: "user", content: user! },
       ],
     });
 
@@ -532,16 +565,124 @@ export async function updateQuestionContentAndAnswer(params: {
   }
 }
 
-export async function saveResume(content: string) {
-  const existing = await prisma.resume.findFirst({ orderBy: { updatedAt: "desc" } });
-  if (existing) {
-    await prisma.resume.update({
-      where: { id: existing.id },
-      data: { content },
+/** 语音转写后处理：加标点 / AI 润色 */
+export async function formatVoiceTranscript(params: {
+  rawText: string;
+  enableBeautify: boolean;
+  configId: string;
+}): Promise<{ text?: string; error?: string }> {
+  const { rawText, enableBeautify, configId } = params;
+  if (!rawText?.trim()) return { error: "文本为空" };
+  const aiResult = await createOpenAIClientFromConfigId(configId);
+  if ("error" in aiResult) return { error: aiResult.error };
+  const { client, modelId } = aiResult;
+
+  const { system, user } = renderPrompt("voice-transcript", {
+    rawText: rawText.trim(),
+    mode: enableBeautify ? "beautify" : "punctuation",
+  });
+
+  try {
+    const completion = await client.chat.completions.create({
+      model: modelId,
+      messages: [
+        { role: "system", content: system! },
+        { role: "user", content: user! },
+      ],
     });
-  } else {
-    await prisma.resume.create({ data: { content } });
+
+    let responseText = completion.choices[0]?.message?.content?.trim();
+    if (!responseText) return { error: "AI 未返回有效内容" };
+    // 剔除 <think> 到 </think> 之间的所有内容（包含跨行）
+    let cleanText = responseText.replace(/<think>[\s\S]*?<\/think>/g, "");
+    // 剔除可能残留的孤立标签和首尾空格
+    cleanText = cleanText.replace(/<think>/g, "").replace(/<\/think>/g, "").trim();
+    if (!cleanText) return { error: "AI 未返回有效内容" };
+    return { text: cleanText };
+  } catch (err) {
+    console.error("formatVoiceTranscript error:", err);
+    return { error: err instanceof Error ? err.message : "AI 处理失败" };
   }
-  revalidatePath("/settings");
+}
+
+export async function saveResume(content: string, structuredData?: string) {
+  const existing = await prisma.resume.findFirst({ orderBy: { updatedAt: "desc" } });
+  const data: { content: string; structuredData?: string | null } = { content };
+  if (structuredData !== undefined) {
+    data.structuredData = structuredData;
+  }
+  if (existing) {
+    await prisma.resume.update({ where: { id: existing.id }, data });
+  } else {
+    await prisma.resume.create({ data });
+  }
+  revalidatePath("/profile");
   return { success: true };
+}
+
+export async function getResumeWithStructuredData(): Promise<{
+  content: string | null;
+  structuredData: string | null;
+}> {
+  const resume = await prisma.resume.findFirst({ orderBy: { updatedAt: "desc" } });
+  return {
+    content: resume?.content ?? null,
+    structuredData: resume?.structuredData ?? null,
+  };
+}
+
+export async function parseResumeText(params: {
+  resumeText: string;
+  configId: string;
+}): Promise<{ structuredData?: Record<string, unknown>; error?: string }> {
+  const { resumeText, configId } = params;
+  if (!resumeText?.trim()) return { error: "简历文本为空" };
+
+  const result = await createOpenAIClientFromConfigId(configId);
+  if ("error" in result) return { error: result.error };
+  const { client, modelId } = result;
+
+  try {
+    const { system } = renderPrompt("resume-parse", {});
+    const { buildTextUserMessage } = await import("@/prompts/resume-parse/v1");
+    const userMessage = buildTextUserMessage(resumeText);
+
+    const completion = await client.chat.completions.create({
+      model: modelId,
+      messages: [
+        { role: "system", content: system! },
+        userMessage,
+      ],
+      max_tokens: 2048,
+    });
+
+    const content = completion.choices[0]?.message?.content;
+    if (!content) return { error: "AI 未返回有效内容" };
+
+    let jsonStr = content.trim();
+    const codeBlock = jsonStr.match(/```(?:json)?\s*([\s\S]*?)```/);
+    if (codeBlock) jsonStr = codeBlock[1].trim();
+    if (!jsonStr.startsWith("{")) {
+      const m = content.match(/\{[\s\S]*\}/);
+      if (m) jsonStr = m[0];
+    }
+    jsonStr = tryFixJson(jsonStr);
+
+    const parsed = JSON.parse(jsonStr) as Record<string, unknown>;
+
+    // 保存结构化数据到 Resume 记录
+    const existing = await prisma.resume.findFirst({ orderBy: { updatedAt: "desc" } });
+    if (existing) {
+      await prisma.resume.update({
+        where: { id: existing.id },
+        data: { structuredData: JSON.stringify(parsed) },
+      });
+    }
+
+    revalidatePath("/profile");
+    return { structuredData: parsed };
+  } catch (err) {
+    console.error("parseResumeText error:", err);
+    return { error: err instanceof Error ? err.message : "简历解析失败" };
+  }
 }

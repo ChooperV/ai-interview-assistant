@@ -49,3 +49,13 @@ export type Question = Prisma.QuestionModel
  * 
  */
 export type Resume = Prisma.ResumeModel
+/**
+ * Model JobDescription
+ * 
+ */
+export type JobDescription = Prisma.JobDescriptionModel
+/**
+ * Model AIModelConfig
+ * 
+ */
+export type AIModelConfig = Prisma.AIModelConfigModel

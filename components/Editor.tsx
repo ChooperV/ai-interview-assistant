@@ -36,6 +36,14 @@ function toHtml(value: string): string {
   return `<p>${value.replace(/\n/g, "</p><p>")}</p>`;
 }
 
+export interface EditorApi {
+  getText: () => string;
+  getHTML: () => string;
+  insertContent: (content: string) => void;
+  setContent: (content: string) => void;
+  focus: () => void;
+}
+
 export interface EditorProps {
   value: string;
   onChange: (html: string) => void;
@@ -45,7 +53,9 @@ export interface EditorProps {
   /** 最大高度，超出时内部滚动，如 max-h-[120px] */
   maxHeight?: string;
   /** 触发发送时调用，传入 editor 以便获取 getText() 或 getHTML() */
-  onSubmit?: (editor: { getText: () => string; getHTML: () => string }) => void;
+  onSubmit?: (editor: EditorApi) => void;
+  /** 编辑器 API 的 ref，用于语音输入等插入内容 */
+  editorApiRef?: React.MutableRefObject<EditorApi | null>;
   submitKey?: "Enter" | "Mod-Enter";
   className?: string;
   /** 是否显示工具栏 */
@@ -62,6 +72,7 @@ export function Editor({
   minHeight = "min-h-[120px]",
   maxHeight,
   onSubmit,
+  editorApiRef,
   submitKey = "Mod-Enter",
   className,
   showToolbar = true,
@@ -95,14 +106,21 @@ export function Editor({
         const ed = editorRef.current;
         if (!onSubmit || !ed) return false;
         const isMod = event.metaKey || event.ctrlKey;
+        const api: EditorApi = {
+          getText: () => ed.getText(),
+          getHTML: () => ed.getHTML(),
+          insertContent: (content) => ed.commands.insertContent(content),
+          setContent: (content) => ed.commands.setContent(content),
+          focus: () => ed.commands.focus(),
+        };
         if (submitKey === "Enter" && !event.shiftKey && event.key === "Enter") {
           event.preventDefault();
-          onSubmit({ getText: () => ed.getText(), getHTML: () => ed.getHTML() });
+          onSubmit(api);
           return true;
         }
         if (submitKey === "Mod-Enter" && isMod && event.key === "Enter") {
           event.preventDefault();
-          onSubmit({ getText: () => ed.getText(), getHTML: () => ed.getHTML() });
+          onSubmit(api);
           return true;
         }
         return false;
@@ -117,6 +135,20 @@ export function Editor({
   useEffect(() => {
     editorRef.current = editor;
   }, [editor]);
+
+  useEffect(() => {
+    if (!editor || !editorApiRef) return;
+    editorApiRef.current = {
+      getText: () => editor.getText(),
+      getHTML: () => editor.getHTML(),
+      insertContent: (content) => editor.commands.insertContent(content),
+      setContent: (content) => editor.commands.setContent(content),
+      focus: () => editor.commands.focus(),
+    };
+    return () => {
+      editorApiRef.current = null;
+    };
+  }, [editor, editorApiRef]);
 
   useEffect(() => {
     if (!editor) return;

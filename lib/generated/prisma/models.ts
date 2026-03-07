@@ -10,4 +10,6 @@
  */
 export type * from './models/Question'
 export type * from './models/Resume'
+export type * from './models/JobDescription'
+export type * from './models/AIModelConfig'
 export type * from './commonInputTypes'

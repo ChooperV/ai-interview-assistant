@@ -27,7 +27,27 @@ model Question {
 }
 
 model Resume {
-  id        Int      @id @default(autoincrement())
-  content   String
-  updatedAt DateTime @updatedAt
+  id             Int      @id @default(autoincrement())
+  content        String
+  structuredData String?
+  updatedAt      DateTime @updatedAt
+}
+
+model JobDescription {
+  id          String   @id @default(cuid())
+  title       String
+  company     String?
+  requirements String
+  techStack   String?
+  createdAt   DateTime @default(now())
+}
+
+model AIModelConfig {
+  id        String   @id @default(cuid())
+  alias     String
+  baseURL   String
+  apiKey    String
+  modelId   String
+  isDefault Boolean  @default(false)
+  createdAt DateTime @default(now())
 }

@@ -4,15 +4,21 @@ import { useEffect, useState, useRef } from "react";
 import Link from "next/link";
 import { useChat } from "@ai-sdk/react";
 import { DefaultChatTransport } from "ai";
-import { Editor } from "@/components/Editor";
+import { Editor, type EditorApi } from "@/components/Editor";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Textarea } from "@/components/ui/textarea";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { ArrowLeft } from "lucide-react";
+import { Toast } from "@/components/ui/toast";
+import { Switch } from "@/components/ui/switch";
+import { Label } from "@/components/ui/label";
+import { ArrowLeft, Loader2, Mic, Square, Volume2 } from "lucide-react";
+import { cn } from "@/lib/utils";
+import { useSpeechRecognition } from "@/hooks/use-speech-recognition";
 import type { Question } from "@/app/actions";
 import {
+  formatVoiceTranscript,
   generateInterviewReport,
   updateQuestionAnswer,
   type InterviewReport,
@@ -24,31 +30,35 @@ import {
   type StoredMessage,
   type InterviewDifficulty,
 } from "@/lib/interview-session";
-
-const STORAGE_KEYS = {
-  apiKey: "minimax_api_key",
-  baseUrl: "minimax_base_url",
-  modelName: "minimax_model_name",
-} as const;
-const DEFAULT_BASE_URL = "https://api.minimax.io/v1";
-const DEFAULT_MODEL = "MiniMax-M2.1-lightning";
+import { initSpeechVoices, speakText, stopSpeech } from "@/lib/speech";
+import { getInterviewSystemPrompt } from "@/lib/interview-prompts";
+import { AIModelSelector } from "@/components/ai-model-selector";
+import { getDefaultAIModelConfigId } from "@/app/ai-config-actions";
 
 const HEADER_HEIGHT_PX = 56; // py-3 约 56px
 
-type Props = { question: Question; resume: string };
+type Props = { question: Question; resume: string; jdId?: string | null };
 
-export function InterviewRoom({ question, resume }: Props) {
+export function InterviewRoom({ question, resume, jdId = null }: Props) {
   const [mounted, setMounted] = useState(false);
   const [showAnswer, setShowAnswer] = useState(false);
-  const [apiKey, setApiKey] = useState("");
-  const [baseUrl, setBaseUrl] = useState(DEFAULT_BASE_URL);
-  const [model, setModel] = useState(DEFAULT_MODEL);
-  const configRef = useRef({
-    apiKey: "",
-    baseUrl: DEFAULT_BASE_URL,
-    model: DEFAULT_MODEL,
-    difficulty: "low" as InterviewDifficulty,
+  const [selectedConfigId, setSelectedConfigId] = useState<string | null>(null);
+  const configRef = useRef<{
+    configId: string | null;
+    difficulty: InterviewDifficulty;
+    jdId?: string;
+  }>({
+    configId: null,
+    difficulty: "low",
+    jdId: jdId ?? undefined,
   });
+  if (typeof jdId !== "undefined") configRef.current.jdId = jdId ?? undefined;
+
+  const hasApiConfig = !!selectedConfigId;
+
+  useEffect(() => {
+    configRef.current.configId = selectedConfigId;
+  }, [selectedConfigId]);
 
   const [difficulty, setDifficulty] = useState<InterviewDifficulty>("low");
 
@@ -56,12 +66,24 @@ export function InterviewRoom({ question, resume }: Props) {
     transport: new DefaultChatTransport({
       api: "/api/chat",
       body: () => ({
-        ...configRef.current,
         question: question.content,
         resume,
         difficulty: configRef.current.difficulty,
+        jdId: configRef.current.jdId || undefined,
+        configId: configRef.current.configId ?? undefined,
       }),
     }),
+    onFinish: ({ message, isAbort, isDisconnect, isError }) => {
+      if (isAbort || isDisconnect || isError || !voiceOutputRef.current) return;
+      if (message.role !== "assistant") return;
+      const text = message.parts
+        .filter((p): p is { type: "text"; text: string } => p.type === "text")
+        .map((p) => p.text)
+        .join("");
+      if (!text.trim()) return;
+      setIsSpeaking(true);
+      speakText(text, () => setIsSpeaking(false));
+    },
   });
 
   const [input, setInput] = useState("");
@@ -72,17 +94,73 @@ export function InterviewRoom({ question, resume }: Props) {
   const [reportError, setReportError] = useState<string | null>(null);
   const [refinedAnswer, setRefinedAnswer] = useState("");
   const [saveSuccess, setSaveSuccess] = useState(false);
+  const [isFormatting, setIsFormatting] = useState(false);
+  const [showPrompt, setShowPrompt] = useState(false);
+  const [aiFallbackToast, setAiFallbackToast] = useState<string | null>(null);
+  const [isVoiceOutputEnabled, setIsVoiceOutputEnabled] = useState(true);
+  const [isSpeaking, setIsSpeaking] = useState(false);
+  const editorApiRef = useRef<EditorApi | null>(null);
+  const voiceOutputRef = useRef(true);
+  voiceOutputRef.current = isVoiceOutputEnabled;
+
+  const {
+    isListening,
+    interimTranscript,
+    error: speechError,
+    supported: speechSupported,
+    startListening,
+    stopListening,
+    clearError: clearSpeechError,
+  } = useSpeechRecognition();
+
+  const handleMicClick = () => {
+    if (isListening) {
+      stopListening();
+      return;
+    }
+    stopSpeech();
+    startListening((transcript) => {
+      const raw = transcript.trim();
+      if (!raw) return;
+      const api = editorApiRef.current;
+      if (!api) return;
+      api.focus();
+      const singleLine = raw.replace(/\n+/g, " ").replace(/\s+/g, " ").trim();
+      const html = `<p>${singleLine}</p>`;
+      api.insertContent(html);
+    });
+  };
+
+  const handleSmartFormat = async () => {
+    const api = editorApiRef.current;
+    if (!api || !configRef.current.configId) return;
+    const text = api.getText().trim();
+    if (!text) return;
+
+    setIsFormatting(true);
+    setAiFallbackToast(null);
+
+    const result = await formatVoiceTranscript({
+      rawText: text,
+      enableBeautify: false,
+      configId: configRef.current.configId,
+    });
+
+    setIsFormatting(false);
+    if (result.text) {
+      const singleLine = result.text.replace(/\n+/g, " ").replace(/\s+/g, " ").trim();
+      const html = `<p>${singleLine}</p>`;
+      api.setContent(html);
+    } else {
+      setAiFallbackToast("AI 处理失败，请重试");
+    }
+  };
 
   useEffect(() => {
     setMounted(true);
-    if (typeof window === "undefined") return;
-    const key = localStorage.getItem(STORAGE_KEYS.apiKey) ?? "";
-    const url = localStorage.getItem(STORAGE_KEYS.baseUrl) ?? DEFAULT_BASE_URL;
-    const modelName = localStorage.getItem(STORAGE_KEYS.modelName) ?? DEFAULT_MODEL;
-    setApiKey(key);
-    setBaseUrl(url);
-    setModel(modelName);
-    configRef.current = { ...configRef.current, apiKey: key, baseUrl: url, model: modelName };
+    getDefaultAIModelConfigId().then((id) => {
+      if (id) setSelectedConfigId(id);
+    });
   }, []);
 
   useEffect(() => {
@@ -94,7 +172,8 @@ export function InterviewRoom({ question, resume }: Props) {
     if (!mounted || typeof window === "undefined") return;
     const session = loadInterviewSession(question.id);
     if (session?.messages?.length) {
-      setMessages(session.messages);
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      setMessages(session.messages as any);
       if (session.difficulty) {
         setDifficulty(session.difficulty);
         configRef.current.difficulty = session.difficulty;
@@ -113,17 +192,29 @@ export function InterviewRoom({ question, resume }: Props) {
     saveInterviewSession(question.id, toStore, difficulty);
   }, [mounted, interviewEnded, question.id, messages, difficulty]);
 
+  useEffect(() => {
+    const cleanup = initSpeechVoices();
+    return () => {
+      stopSpeech();
+      cleanup();
+    };
+  }, []);
+
+  /** 合并换行和多余空白为单行，避免非预期换行 */
+  const normalizeToSingleLine = (s: string) =>
+    s.replace(/\n+/g, " ").replace(/\s+/g, " ").trim();
+
   const handleSubmit = (e?: React.FormEvent) => {
     e?.preventDefault();
-    const text = input.trim();
+    const text = normalizeToSingleLine(input);
     if (!text || status === "streaming") return;
     sendMessage({ text });
     setInput("");
     setInputHtml("");
   };
 
-  const handleEditorSubmit = (ed: { getText: () => string; getHTML: () => string }) => {
-    const text = ed.getText().trim();
+  const handleEditorSubmit = (ed: EditorApi) => {
+    const text = normalizeToSingleLine(ed.getText());
     if (!text || status === "streaming") return;
     sendMessage({ text });
     setInput("");
@@ -145,13 +236,18 @@ export function InterviewRoom({ question, resume }: Props) {
       return { role: msg.role, content };
     });
 
+    const currentConfigId = configRef.current.configId;
+    if (!currentConfigId) {
+      setReportError("请先在设置中配置 AI 模型并选择使用的模型");
+      setReportLoading(false);
+      setInterviewEnded(false);
+      return;
+    }
     const result = await generateInterviewReport({
       chatHistory,
       questionId: question.id,
       questionContent: question.content,
-      apiKey: configRef.current.apiKey,
-      baseUrl: configRef.current.baseUrl,
-      model: configRef.current.model,
+      configId: currentConfigId,
     });
 
     setReportLoading(false);
@@ -166,6 +262,11 @@ export function InterviewRoom({ question, resume }: Props) {
     }
   };
 
+  const stopVoice = () => {
+    stopSpeech();
+    setIsSpeaking(false);
+  };
+
   const handleSaveAnswer = async () => {
     if (!refinedAnswer.trim()) return;
     const result = await updateQuestionAnswer(question.id, refinedAnswer);
@@ -177,6 +278,22 @@ export function InterviewRoom({ question, resume }: Props) {
     setTimeout(() => setSaveSuccess(false), 2000);
   };
 
+  const lastAssistantMsg = messages.filter((m) => m.role === "assistant").pop();
+  const lastAssistantMsgId = lastAssistantMsg?.id;
+  const lastAssistantText = lastAssistantMsg?.parts
+    .filter((p): p is { type: "text"; text: string } => p.type === "text")
+    .map((p) => p.text)
+    .join("") ?? "";
+
+  const handleBubbleVoiceClick = () => {
+    if (isSpeaking || (typeof window !== "undefined" && window.speechSynthesis?.speaking)) {
+      stopVoice();
+    } else if (lastAssistantText.trim()) {
+      setIsSpeaking(true);
+      speakText(lastAssistantText, () => setIsSpeaking(false));
+    }
+  };
+
   const renderMessageList = () => (
     <>
       {messages.map((msg) => (
@@ -186,27 +303,46 @@ export function InterviewRoom({ question, resume }: Props) {
             msg.role === "user" ? "justify-end" : "justify-start"
           }`}
         >
-          <div
-            className={`max-w-[85%] rounded-2xl px-4 py-2.5 ${
-              msg.role === "user"
-                ? "bg-primary text-primary-foreground"
-                : "bg-muted"
-            }`}
-          >
-            <div className="space-y-1 text-sm break-words">
-              {msg.parts.map((part, i) => {
-                if (part.type === "text") {
-                  return (
-                    <p
-                      key={`${msg.id}-${i}`}
-                      className="whitespace-pre-wrap break-words"
-                    >
-                      {part.text}
-                    </p>
-                  );
-                }
-                return null;
-              })}
+          <div className="flex items-end gap-1.5">
+            {msg.role === "assistant" && msg.id === lastAssistantMsgId && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="size-8 shrink-0 text-muted-foreground hover:text-foreground"
+                onClick={handleBubbleVoiceClick}
+                title={isSpeaking ? "停止播报" : "语音播报"}
+                aria-label={isSpeaking ? "停止播报" : "语音播报"}
+              >
+                {isSpeaking ? (
+                  <Square className="size-4 fill-current text-destructive" />
+                ) : (
+                  <Volume2 className="size-4" />
+                )}
+              </Button>
+            )}
+            <div
+              className={`max-w-[85%] rounded-2xl px-4 py-2.5 ${
+                msg.role === "user"
+                  ? "bg-primary text-primary-foreground"
+                  : "bg-muted"
+              }`}
+            >
+              <div className="space-y-1 text-sm break-words">
+                {msg.parts.map((part, i) => {
+                  if (part.type === "text") {
+                    return (
+                      <p
+                        key={`${msg.id}-${i}`}
+                        className="whitespace-pre-wrap break-words"
+                      >
+                        {part.text}
+                      </p>
+                    );
+                  }
+                  return null;
+                })}
+              </div>
             </div>
           </div>
         </div>
@@ -281,7 +417,7 @@ export function InterviewRoom({ question, resume }: Props) {
   }
 
   return (
-    <div className="min-h-screen bg-muted/30">
+    <div className="flex h-screen flex-col overflow-hidden bg-muted/30">
       {/* 固定顶部栏：返回 + 标题 + 结束面试 */}
       <header
         className="fixed left-0 right-0 top-0 z-50 flex items-center justify-between gap-4 border-b bg-background/95 px-4 py-3 backdrop-blur supports-[backdrop-filter]:bg-background/60"
@@ -300,17 +436,43 @@ export function InterviewRoom({ question, resume }: Props) {
               难度：{difficulty === "low" ? "低" : difficulty === "medium" ? "中" : "高"}
             </Badge>
           )}
+          <AIModelSelector
+            value={selectedConfigId}
+            onChange={setSelectedConfigId}
+            placeholder="选择面试官模型"
+            id="interview-model"
+          />
         </div>
-        {!interviewEnded && messages.length > 0 && (
-          <Button
-            variant="destructive"
-            size="sm"
-            onClick={handleEndInterview}
-            disabled={status === "streaming"}
-          >
-            结束面试
-          </Button>
-        )}
+        <div className="flex items-center gap-4">
+          {hasApiConfig && (
+            <div className="flex items-center gap-1.5">
+              <Switch
+                id="voice-output"
+                checked={isVoiceOutputEnabled}
+                onCheckedChange={(checked) => {
+                  if (!checked) stopVoice();
+                  setIsVoiceOutputEnabled(checked);
+                }}
+              />
+              <Label
+                htmlFor="voice-output"
+                className="text-xs text-muted-foreground cursor-pointer whitespace-nowrap"
+              >
+                🔊 语音播报
+              </Label>
+            </div>
+          )}
+          {!interviewEnded && messages.length > 0 && (
+            <Button
+              variant="destructive"
+              size="sm"
+              onClick={handleEndInterview}
+              disabled={status === "streaming"}
+            >
+              结束面试
+            </Button>
+          )}
+        </div>
       </header>
 
       {/* 左侧：固定题目卡片（仅桌面端） */}
@@ -350,7 +512,7 @@ export function InterviewRoom({ question, resume }: Props) {
       </aside>
 
       {/* 移动端：题目卡片在顶部流式展示 */}
-      <div className="block border-b bg-background p-4 md:hidden">
+      <div className="shrink-0 block border-b bg-background p-4 md:hidden">
         <Card>
           <CardHeader className="shrink-0 pb-2">
             <Badge variant="secondary" className="w-fit">
@@ -385,11 +547,7 @@ export function InterviewRoom({ question, resume }: Props) {
 
       {/* 右侧：聊天区域 */}
       <main
-        className="flex flex-col overflow-hidden md:ml-[30%]"
-        style={{
-          marginTop: HEADER_HEIGHT_PX,
-          height: `calc(100vh - ${HEADER_HEIGHT_PX}px)`,
-        }}
+        className="flex flex-1 min-h-0 flex-col overflow-hidden pt-14 md:ml-[30%]"
       >
           {reportLoading && (
             <div className="flex flex-1 items-center justify-center p-8">
@@ -401,11 +559,25 @@ export function InterviewRoom({ question, resume }: Props) {
               {reportError || chatError?.message}
             </div>
           )}
+          {speechError && (
+            <Toast
+              message={speechError}
+              onClose={clearSpeechError}
+              variant="destructive"
+            />
+          )}
+          {aiFallbackToast && (
+            <Toast
+              message={aiFallbackToast}
+              onClose={() => setAiFallbackToast(null)}
+              variant="default"
+            />
+          )}
           <div className={`flex-1 min-h-0 overflow-y-auto p-4 ${reportLoading ? "hidden" : ""}`}>
             <div className="mx-auto max-w-2xl space-y-4">
               {messages.length === 0 && !report && (
                 <div className="space-y-4">
-                  {apiKey && (
+                  {hasApiConfig && (
                     <div className="rounded-lg border bg-muted/30 p-4">
                       <p className="mb-3 text-sm font-medium text-foreground">面试难度</p>
                       <div className="flex flex-wrap gap-2">
@@ -432,14 +604,27 @@ export function InterviewRoom({ question, resume }: Props) {
                         </Button>
                       </div>
                       <p className="mt-2 text-xs text-muted-foreground">
-                        {difficulty === "low" && "面试官温和友好，以鼓励和引导为主"}
-                        {difficulty === "medium" && "面试官专业中肯，适度追问和挑战"}
+                        {difficulty === "low" && "面试官专业中肯，适度追问和挑战"}
+                        {difficulty === "medium" && "面试官严格深入，挖掘逻辑与依据"}
                         {difficulty === "high" && "面试官严厉苛刻，模拟高压面试"}
                       </p>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="mt-3 h-7 text-xs text-muted-foreground hover:text-foreground"
+                        onClick={() => setShowPrompt((v) => !v)}
+                      >
+                        {showPrompt ? "收起" : "查看完整"} Prompt
+                      </Button>
+                      {showPrompt && (
+                        <pre className="mt-3 max-h-64 overflow-auto rounded border bg-background p-3 text-xs leading-relaxed whitespace-pre-wrap break-words">
+                          {getInterviewSystemPrompt(question.content, resume, difficulty)}
+                        </pre>
+                      )}
                     </div>
                   )}
                   <div className="rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">
-                    {!apiKey ? (
+                    {!hasApiConfig ? (
                       <>
                         请先在
                         <Link href="/settings" className="underline">
@@ -458,18 +643,72 @@ export function InterviewRoom({ question, resume }: Props) {
               {interviewEnded && report ? (
                 <>
                   {renderReportCard()}
+                  {hasApiConfig && (
+                    <div className="rounded-lg border bg-muted/30 p-3">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="h-7 text-xs text-muted-foreground hover:text-foreground"
+                        onClick={() => setShowPrompt((v) => !v)}
+                      >
+                        {showPrompt ? "收起" : "查看完整"} Prompt
+                      </Button>
+                      {showPrompt && (
+                        <pre className="mt-3 max-h-64 overflow-auto rounded border bg-background p-3 text-xs leading-relaxed whitespace-pre-wrap break-words">
+                          {getInterviewSystemPrompt(question.content, resume, difficulty)}
+                        </pre>
+                      )}
+                    </div>
+                  )}
                   <h3 className="text-sm font-medium text-muted-foreground">
                     📜 面试对话记录
                   </h3>
                   {renderMessageList()}
                 </>
               ) : (
-                renderMessageList()
+                <>
+                  {messages.length > 0 && hasApiConfig && (
+                    <div className="rounded-lg border bg-muted/30 p-3">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="h-7 text-xs text-muted-foreground hover:text-foreground"
+                        onClick={() => setShowPrompt((v) => !v)}
+                      >
+                        {showPrompt ? "收起" : "查看完整"} Prompt
+                      </Button>
+                      {showPrompt && (
+                        <pre className="mt-3 max-h-64 overflow-auto rounded border bg-background p-3 text-xs leading-relaxed whitespace-pre-wrap break-words">
+                          {getInterviewSystemPrompt(question.content, resume, difficulty)}
+                        </pre>
+                      )}
+                    </div>
+                  )}
+                  {renderMessageList()}
+                </>
               )}
             </div>
           </div>
 
-          <div className={`shrink-0 border-t bg-background p-4 ${reportLoading ? "hidden" : ""}`}>
+          <div className={`shrink-0 border-t bg-background p-4 ${reportLoading || interviewEnded ? "hidden" : ""}`}>
+            {isListening && (
+              <div className="mx-auto mb-2 max-w-2xl rounded-lg border border-blue-500/40 bg-blue-500/10 px-3 py-2.5 text-sm max-h-32 overflow-y-auto overflow-x-hidden">
+                <span className="flex items-start gap-2">
+                  <span className="relative mt-0.5 flex size-2.5 shrink-0">
+                    <span className="absolute inline-flex size-full animate-ping rounded-full bg-blue-500 opacity-75" />
+                    <span className="relative inline-flex size-2.5 rounded-full bg-blue-500" />
+                  </span>
+                  <span className="min-w-0 flex-1 break-words">
+                    <span className="font-medium text-blue-700 dark:text-blue-400">
+                      正在倾听:{" "}
+                    </span>
+                    <span className="text-blue-600 dark:text-blue-300">
+                      {interimTranscript || "..."}
+                    </span>
+                  </span>
+                </span>
+              </div>
+            )}
             <form
               onSubmit={handleSubmit}
               className="mx-auto flex max-w-2xl gap-2 items-end"
@@ -492,14 +731,55 @@ export function InterviewRoom({ question, resume }: Props) {
                   submitKey="Enter"
                   className="flex-1"
                   showToolbar={true}
+                  editorApiRef={editorApiRef}
                 />
               </div>
-              <Button
-                type="submit"
-                disabled={!input.trim() || status === "streaming" || !apiKey || interviewEnded}
-              >
-                发送
-              </Button>
+              <div className="flex shrink-0 flex-col items-end gap-2">
+                {hasApiConfig && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="h-8 text-xs text-muted-foreground hover:text-foreground"
+                    onClick={handleSmartFormat}
+                    disabled={
+                      status === "streaming" ||
+                      isFormatting ||
+                      !input.trim()
+                    }
+                    title="对当前输入框内容进行 AI 加标点/排版"
+                    aria-label="智能排版"
+                  >
+                    {isFormatting ? (
+                      <Loader2 className="size-3.5 animate-spin" />
+                    ) : (
+                      "智能排版"
+                    )}
+                  </Button>
+                )}
+                <div className="flex gap-2">
+                  {speechSupported && !interviewEnded && (
+                    <Button
+                      type="button"
+                      variant={isListening ? "destructive" : "outline"}
+                      size="icon"
+                      className={cn("size-10 shrink-0", isListening && "animate-pulse")}
+                      onClick={handleMicClick}
+                      disabled={status === "streaming" || !hasApiConfig}
+                      title={isListening ? "停止录音" : "语音输入"}
+                      aria-label={isListening ? "停止录音" : "语音输入"}
+                    >
+                      <Mic className="size-5" />
+                    </Button>
+                  )}
+                  <Button
+                    type="submit"
+                    disabled={!input.trim() || status === "streaming" || !hasApiConfig || interviewEnded}
+                  >
+                    发送
+                  </Button>
+                </div>
+              </div>
             </form>
           </div>
         </main>

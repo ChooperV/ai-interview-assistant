@@ -2,7 +2,7 @@ import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
-import { Activity, Layers, Library, Settings, Target } from "lucide-react";
+import { Activity, Layers, Library, Settings, Target, User } from "lucide-react";
 import { getDashboardStats } from "@/app/actions";
 
 export const dynamic = "force-dynamic";
@@ -80,9 +80,20 @@ export default async function Home() {
             size="lg"
             className="h-12 w-full text-base"
           >
+            <Link href="/profile" className="flex items-center justify-center gap-2">
+              <User className="size-5" />
+              我的资料
+            </Link>
+          </Button>
+          <Button
+            asChild
+            variant="secondary"
+            size="lg"
+            className="h-12 w-full text-base"
+          >
             <Link href="/settings" className="flex items-center justify-center gap-2">
               <Settings className="size-5" />
-              设置与简历
+              AI 模型设置
             </Link>
           </Button>
         </div>

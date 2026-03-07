@@ -1,5 +1,5 @@
 import { notFound } from "next/navigation";
-import { getQuestionById } from "@/app/actions";
+import { getQuestionById, getJobDescriptions } from "@/app/actions";
 import { QuestionDetailClient } from "./question-detail-client";
 
 export const dynamic = "force-dynamic";
@@ -10,8 +10,11 @@ export default async function QuestionDetailPage({
   params: Promise<{ id: string }>;
 }) {
   const { id } = await params;
-  const question = await getQuestionById(id);
+  const [question, jdList] = await Promise.all([
+    getQuestionById(id),
+    getJobDescriptions(),
+  ]);
   if (!question) notFound();
 
-  return <QuestionDetailClient question={question} />;
+  return <QuestionDetailClient question={question} jdList={jdList} />;
 }

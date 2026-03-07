@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import ReactMarkdown from "react-markdown";
@@ -9,9 +10,16 @@ import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Editor } from "@/components/Editor";
 import { ArrowLeft, Pencil, Check, X } from "lucide-react";
+
+const Editor = dynamic(() => import("@/components/Editor").then((m) => m.Editor), {
+  ssr: false,
+  loading: () => (
+    <div className="min-h-[200px] animate-pulse rounded-md border bg-muted/50" />
+  ),
+});
 import type { Question } from "@/app/actions";
+import type { JobDescriptionRecord } from "@/app/actions";
 import { updateQuestionContentAndAnswer } from "@/app/actions";
 import { hasInterviewSession } from "@/lib/interview-session";
 
@@ -40,9 +48,10 @@ function RichContent({ content }: { content: string }) {
 
 interface QuestionDetailClientProps {
   question: Question;
+  jdList: JobDescriptionRecord[];
 }
 
-export function QuestionDetailClient({ question: initialQuestion }: QuestionDetailClientProps) {
+export function QuestionDetailClient({ question: initialQuestion, jdList }: QuestionDetailClientProps) {
   const router = useRouter();
   const [question, setQuestion] = useState(initialQuestion);
   const [editing, setEditing] = useState(false);
@@ -50,9 +59,14 @@ export function QuestionDetailClient({ question: initialQuestion }: QuestionDeta
   const [editContent, setEditContent] = useState(question.content);
   const [editAnswer, setEditAnswer] = useState(question.answer ?? "");
   const [editCategory, setEditCategory] = useState(question.category);
+  const [selectedJdId, setSelectedJdId] = useState<string>("");
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const [hasOngoingSession, setHasOngoingSession] = useState(false);
+
+  const interviewHref = selectedJdId
+    ? `/interview/${question.id}?jdId=${encodeURIComponent(selectedJdId)}`
+    : `/interview/${question.id}`;
 
   useEffect(() => {
     setHasOngoingSession(hasInterviewSession(question.id));
@@ -123,11 +137,24 @@ export function QuestionDetailClient({ question: initialQuestion }: QuestionDeta
             </Button>
             <h1 className="text-lg font-semibold">题目详情</h1>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {!editing ? (
               <>
+                <select
+                  value={selectedJdId}
+                  onChange={(e) => setSelectedJdId(e.target.value)}
+                  className="h-8 rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-xs outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2"
+                  title="选择要投递的 JD（可选）"
+                >
+                  <option value="">🎯 选择要投递的 JD（可选）</option>
+                  {jdList.map((jd) => (
+                    <option key={jd.id} value={jd.id}>
+                      {jd.title} {jd.company ? `· ${jd.company}` : ""}
+                    </option>
+                  ))}
+                </select>
                 <Button size="sm" asChild>
-                  <Link href={`/interview/${question.id}`}>
+                  <Link href={interviewHref}>
                     {hasOngoingSession ? "恢复面试" : "开始模拟面试"}
                   </Link>
                 </Button>
