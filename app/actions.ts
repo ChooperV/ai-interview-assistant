@@ -653,7 +653,7 @@ export async function parseResumeText(params: {
         { role: "system", content: system! },
         userMessage,
       ],
-      max_tokens: 2048,
+      max_tokens: 4096,
     });
 
     const content = completion.choices[0]?.message?.content;
